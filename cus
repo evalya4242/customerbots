@@ -1,0 +1,275 @@
+import java.util.*;
+
+class UserSession {
+    private final String sessionId;
+    private final String userId;
+    private final String tier;
+    private int turnCount;
+    private boolean escalated;
+    private final List<String> history;
+    private double lastSentimentScore;
+
+    public UserSession(String userId, String tier) {
+        this.sessionId = "SESS-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        this.userId = userId;
+        this.tier = tier;
+        this.turnCount = 0;
+        this.escalated = false;
+        this.history = new ArrayList<>();
+        this.lastSentimentScore = 0.0;
+    }
+
+    public void logMessage(String role, String message) {
+        history.add("[" + role + "] " + message);
+        if (role.equals("USER")) turnCount++;
+    }
+
+    public void markEscalated() { escalated = true; }
+
+    public String getSessionId() { return sessionId; }
+    public String getUserId() { return userId; }
+    public String getTier() { return tier; }
+    public int getTurnCount() { return turnCount; }
+    public boolean isEscalated() { return escalated; }
+
+    public void setLastSentimentScore(double s) { lastSentimentScore = s; }
+}
+
+abstract class Agent {
+    protected final String agentType;
+
+    public Agent(String agentType) {
+        this.agentType = agentType;
+    }
+
+    public abstract String generateResponse(String message, UserSession session);
+
+    protected String greet(UserSession session) {
+        return "Hello " + session.getUserId() + "! ";
+    }
+
+    public String getAgentType() { return agentType; }
+}
+
+class FormalAgent extends Agent {
+
+    private static final String[] TEMPLATES = {
+        "Thank you for reaching out. I’ll help you with that.",
+        "I’ve received your request and will check it.",
+        "Let me look into this for you.",
+        "Happy to assist you.",
+        "I’ll handle this right away."
+    };
+
+    public FormalAgent() { super("FormalAgent"); }
+
+    public String generateResponse(String msg, UserSession session) {
+        String base = TEMPLATES[(int)(Math.random() * TEMPLATES.length)];
+        if (session.getTier().equals("premium")) {
+            base += " You have priority support.";
+        }
+        return greet(session) + base;
+    }
+}
+
+class EmpatheticAgent extends Agent {
+
+    private static final String[] TEMPLATES = {
+        "I’m sorry you're dealing with this.",
+        "I understand your frustration.",
+        "Sorry about that, let me help.",
+        "That must be annoying.",
+        "I’ll try to fix this."
+    };
+
+    public EmpatheticAgent() { super("EmpatheticAgent"); }
+
+    public String generateResponse(String msg, UserSession session) {
+        String base = TEMPLATES[(int)(Math.random() * TEMPLATES.length)];
+        if (session.getTurnCount() > 2) {
+            base += " I see this has been ongoing.";
+        }
+        return greet(session) + base;
+    }
+}
+
+class UrgentAgent extends Agent {
+
+    private static final String[] TEMPLATES = {
+        "This shouldn’t have happened. I’m escalating it now.",
+        "I understand this is serious. I’ll fix it immediately.",
+        "This is urgent and I’m taking action.",
+        "I’m assigning this to a specialist.",
+        "This is top priority now."
+    };
+
+    public UrgentAgent() { super("UrgentAgent"); }
+
+    public String generateResponse(String msg, UserSession session) {
+        String base = TEMPLATES[(int)(Math.random() * TEMPLATES.length)];
+        if (session.getTier().equals("premium")) {
+            base += " Your case is prioritized.";
+        }
+        return greet(session) + base;
+    }
+}
+
+class AgentFactory {
+    public static Agent getAgent(double score) {
+        if (score > 0.2) return new FormalAgent();
+        else if (score >= -0.5) return new EmpatheticAgent();
+        else return new UrgentAgent();
+    }
+}
+
+class ConsultationLog {
+    private final int turn;
+    private final String message;
+    private final double score;
+    private final String agent;
+    private final String response;
+    private final boolean human;
+
+    public ConsultationLog(int t, String m, double s, String a, String r, boolean h) {
+        turn = t;
+        message = m;
+        score = s;
+        agent = a;
+        response = r;
+        human = h;
+    }
+
+    public String toString() {
+        return "Turn " + turn + " | Score: " + score +
+               " | Agent: " + agent +
+               " | Human: " + (human ? "YES" : "no") +
+               "\nUser: " + message +
+               "\nBot: " + response;
+    }
+}
+
+class SupportBotEngine {
+    private Agent agent;
+    private final UserSession session;
+    private final List<ConsultationLog> logs;
+
+    public SupportBotEngine(UserSession s) {
+        session = s;
+        agent = new FormalAgent();
+        logs = new ArrayList<>();
+    }
+
+    public String processMessage(String msg, double score) {
+        session.logMessage("USER", msg);
+        session.setLastSentimentScore(score);
+
+        agent = AgentFactory.getAgent(score);
+
+        boolean route = checkRouting(score);
+
+        String response = agent.generateResponse(msg, session);
+
+        if (route && !session.isEscalated()) {
+            session.markEscalated();
+            response += " (Escalated to human)";
+        }
+
+        session.logMessage("BOT", response);
+
+        logs.add(new ConsultationLog(
+                session.getTurnCount(),
+                msg,
+                score,
+                agent.getAgentType(),
+                response,
+                route
+        ));
+
+        return response;
+    }
+
+    private boolean checkRouting(double score) {
+        if (score < -0.5 && session.getTier().equals("premium")) return true;
+        if (score < -0.7) return true;
+        if (session.getTurnCount() >= 3 && score < -0.3) return true;
+        return false;
+    }
+
+    public void printLog() {
+        System.out.println("\n--- Log ---");
+        for (ConsultationLog l : logs) {
+            System.out.println(l);
+            System.out.println();
+        }
+        System.out.println("Escalated: " + session.isEscalated());
+    }
+}
+
+public class CustomerSupportBot {
+
+    static final String[][] QUERIES = {
+        {"Hi, I just wanted to say your service is absolutely wonderful!", "0.85", "standard"},
+        {"Thanks for the quick help earlier, really appreciate it.", "0.70", "standard"},
+        {"I have a question about my account.", "0.05", "standard"},
+        {"Can you help me update my billing info?", "0.10", "premium"},
+        {"I want to check my recent order status.", "0.15", "standard"},
+
+        {"The app is a bit slow today.", "-0.10", "standard"},
+        {"I’m having trouble logging in.", "-0.20", "standard"},
+        {"Still waiting for a reply from support.", "-0.35", "standard"},
+        {"This is getting frustrating, nothing is fixed.", "-0.45", "premium"},
+        {"Your website keeps crashing.", "-0.52", "standard"},
+
+        {"I’m unhappy with the product quality.", "-0.55", "premium"},
+        {"This is unacceptable, no one is helping me.", "-0.62", "standard"},
+        {"I’ve called multiple times with no solution.", "-0.65", "standard"},
+        {"You charged me twice, I need a refund now.", "-0.78", "premium"},
+        {"Worst experience I’ve had with any company.", "-0.88", "premium"},
+
+        {"This service is a complete mess.", "-0.80", "standard"},
+        {"I’m canceling everything if this isn’t fixed.", "-0.75", "premium"},
+        {"Nothing is working and I’m very frustrated.", "-0.60", "premium"},
+        {"The instructions were unclear and caused issues.", "-0.40", "standard"},
+        {"I expected better service from your company.", "-0.30", "premium"}
+    };
+
+    public static void main(String[] args) {
+
+        System.out.println("Customer Support Bot Simulation\n");
+
+        runSession("Eva", "standard", 0, 9);
+        runSession("Eva", "premium", 10, 19);
+    }
+
+    static void runSession(String name, String tier, int from, int to) {
+
+        System.out.println("Starting session for " + name + " (" + tier + ")");
+        System.out.println("----------------------------------");
+
+        UserSession session = new UserSession(name, tier);
+        SupportBotEngine engine = new SupportBotEngine(session);
+
+        for (int i = from; i <= to; i++) {
+
+            String msg = QUERIES[i][0];
+            double score = Double.parseDouble(QUERIES[i][1]);
+
+            System.out.println("\nUser: " + msg);
+            System.out.println("Score: " + score);
+
+            String res = engine.processMessage(msg, score);
+
+            System.out.println("Bot: " + res);
+
+            if (session.isEscalated()) {
+                System.out.println("Note: escalated to human support.");
+            }
+        }
+
+        System.out.println("\nSession finished.");
+        System.out.println("Messages: " + session.getTurnCount());
+        System.out.println("Escalated: " + session.isEscalated());
+
+        engine.printLog();
+    }
+}
